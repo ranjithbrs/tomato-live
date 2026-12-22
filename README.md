@@ -7,6 +7,7 @@ Backend service for food ordering, automated rider dispatch, and live delivery t
 - **API:** Python, FastAPI, Uvicorn
 - **Database:** PostgreSQL, SQLAlchemy 2, Alembic
 - **Cache & Geo:** Redis, Redis GEO
+- **Auth:** JWT (`PyJWT`), password hashing (`bcrypt`), role-based access control
 - **Testing:** Pytest, HTTPX
 
 ## Local Setup
@@ -36,7 +37,13 @@ Copy-Item .env.example .env
 docker compose up -d
 ```
 
-5. Run the API server:
+5. Apply database migrations:
+
+```powershell
+alembic upgrade head
+```
+
+6. Run the API server:
 
 ```powershell
 uvicorn app.main:app --reload
@@ -54,6 +61,30 @@ See `.env.example` for required keys:
 - `DEBUG` — Enables debug mode when `true`.
 - `DATABASE_URL` — PostgreSQL connection string (`postgresql+psycopg://...`).
 - `REDIS_URL` — Redis connection URL (`redis://...`).
+- `JWT_SECRET_KEY` — Secret key used to sign and verify JWT access tokens.
+- `JWT_ALGORITHM` — Signing algorithm (`HS256`).
+- `ACCESS_TOKEN_EXPIRE_MINUTES` — Token lifetime in minutes.
+
+## API Overview
+
+### Health & Authentication (Implemented)
+
+- `GET /health` — Verifies PostgreSQL and Redis readiness.
+- `POST /api/auth/register` — Registers a `CUSTOMER`, `RESTAURANT`, or `RIDER` account.
+- `POST /api/auth/login` — Verifies credentials and issues a Bearer JWT.
+- `GET /api/auth/me` — Returns the authenticated user's profile.
+
+All error responses follow one envelope:
+
+```json
+{
+  "error": {
+    "code": "ERROR_CODE",
+    "message": "Human-readable explanation.",
+    "details": null
+  }
+}
+```
 
 ## Running Tests
 
@@ -61,7 +92,13 @@ See `.env.example` for required keys:
 pytest
 ```
 
-## Phase Progress
+## Feature Status
 
 - **Phase 1 (Complete):** Project foundation, environment configuration, PostgreSQL/Redis connections, Alembic initialization, Docker Compose services, and `/health` endpoint.
-- **Phase 2 (Next):** Authentication, role-based access control, and user models.
+- **Phase 2 (Complete):** `users` table migration, `bcrypt` password hashing, `PyJWT` access tokens, role-based access control (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), consistent error envelope, and auth endpoints.
+- **Phase 3 (Next):** Restaurants, orders, state machine transitions, and `Idempotency-Key` support.
+
+## AI Usage Log
+
+- **Phase 1:** Scaffolded FastAPI project layout, Pydantic settings, SQLAlchemy/Redis helpers, Docker Compose config, Alembic setup, and initial health tests with AI assistance; verified with `pytest`.
+- **Phase 2:** Implemented `User` model, `bcrypt` + `PyJWT` security module, unified exception handlers, auth routes, `0001_create_users` migration, and auth test suite with AI assistance; verified with `pytest`.

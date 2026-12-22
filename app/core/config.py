@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://tomato:tomato@localhost:5432/tomato_live"
     redis_url: str = "redis://localhost:6379/0"
 
+    jwt_secret_key: str = "dev-only-insecure-secret-change-me"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 1440
+
 
 @lru_cache
 def get_settings() -> Settings:
