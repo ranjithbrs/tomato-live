@@ -6,10 +6,12 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import status
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.models.dispatch import DispatchOffer, DispatchOfferStatus
 from app.models.idempotency import IdempotencyRecord
 from app.models.order import (
     Order,
@@ -18,14 +20,17 @@ from app.models.order import (
     OrderStatusHistory,
     PaymentStatus,
 )
+from app.models.rider import Rider
 from app.models.user import User, UserRole
 from app.repositories.order_repository import get_idempotency_record, get_order_by_id
 from app.repositories.restaurant_repository import get_restaurant_by_id
+from app.repositories.rider_repository import get_rider_by_id
 from app.schemas.order import (
     OrderCreateRequest,
     OrderResponse,
     OrderStatusUpdateRequest,
 )
+from app.services.outbox_service import enqueue_order_ready_event
 
 CREATE_ORDER_OPERATION = "CREATE_ORDER"
 
@@ -278,13 +283,38 @@ def update_order_status(
         order.accepted_at = now
     elif target_status == OrderStatus.READY:
         order.ready_at = now
+        enqueue_order_ready_event(db, order, order.restaurant)
     elif target_status == OrderStatus.PICKED_UP:
         order.picked_up_at = now
     elif target_status == OrderStatus.DELIVERED:
         order.delivered_at = now
+        if order.assigned_rider_id is not None:
+            rider = get_rider_by_id(db, order.assigned_rider_id, for_update=True)
+            if rider is not None:
+                db.execute(
+                    update(Rider)
+                    .where(Rider.id == rider.id, Rider.active_orders_count > 0)
+                    .values(active_orders_count=Rider.active_orders_count - 1)
+                )
     elif target_status == OrderStatus.CANCELLED:
         order.cancelled_at = now
         order.cancellation_reason = payload.reason
+        if order.assigned_rider_id is not None:
+            rider = get_rider_by_id(db, order.assigned_rider_id, for_update=True)
+            if rider is not None:
+                db.execute(
+                    update(Rider)
+                    .where(Rider.id == rider.id, Rider.active_orders_count > 0)
+                    .values(active_orders_count=Rider.active_orders_count - 1)
+                )
+        db.execute(
+            update(DispatchOffer)
+            .where(
+                DispatchOffer.order_id == order.id,
+                DispatchOffer.status == DispatchOfferStatus.PENDING,
+            )
+            .values(status=DispatchOfferStatus.CANCELLED, responded_at=now)
+        )
 
     db.add(
         OrderStatusHistory(

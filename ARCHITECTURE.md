@@ -10,28 +10,26 @@ Client / Evaluation Harness
            v
      FastAPI (app/api)
            |
-           v
-   Services (app/services)
+           +---> Outbox + Redis Queue (queue:dispatch) ---> Dispatch Worker (app/workers)
+           |                                                       |
+           v                                                       v
+   Services (app/services) <---------------------------------------+
       |              |
       v              v
 PostgreSQL         Redis
-(Source of truth)  (Live rider GEO, queues, short-lived state)
+(Source of truth)  (Live rider GEO, heartbeats, dispatch queue)
 ```
 
 ## Module Layout
 
-- `app/main.py` — FastAPI application factory, router registration, and global exception handlers.
-- `app/core/config.py` — Typed environment configuration via `pydantic-settings`.
-- `app/core/database.py` — SQLAlchemy engine, `DeclarativeBase`, session dependency (`get_db`), and connectivity probe.
-- `app/core/redis.py` — Shared Redis client and connectivity probe.
-- `app/core/errors.py` — `AppError` domain exception and global handlers enforcing a single `{ "error": { "code", "message", "details" } }` envelope.
-- `app/core/security.py` — `bcrypt` password hashing and `PyJWT` token creation/verification.
-- `app/core/dependencies.py` — `get_current_user` and `require_roles(...)` authorization dependencies.
-- `app/models/` — SQLAlchemy ORM models (`User`, `Restaurant`, `Rider`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`, `Payment`).
+- `app/main.py` — FastAPI application factory, router registration, global exception handlers, and optional embedded worker lifespan.
+- `app/core/` — Typed config (`config.py`), SQLAlchemy setup (`database.py`), Redis client (`redis.py`), unified error handlers (`errors.py`), JWT/bcrypt security (`security.py`), and RBAC dependencies (`dependencies.py`).
+- `app/models/` — SQLAlchemy ORM models (`User`, `Restaurant`, `Rider`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`, `Payment`, `DispatchOffer`, `OutboxEvent`).
 - `app/repositories/` — Database query helpers per domain.
-- `app/services/` — Business rules, idempotency handling, payment verification, state machine, and Redis GEO location management.
+- `app/services/` — Business rules, idempotency, payment verification, state machine, Redis GEO location, outbox publishing, and dispatch engine.
+- `app/workers/dispatch_worker.py` — Async queue worker for outbox publishing, offer expiration, and nearest-rider offer creation.
 - `app/api/` — HTTP routers for health, authentication, restaurants, orders, payments, and riders.
-- `migrations/` — Alembic schema migrations (`0001` through `0004`).
+- `migrations/` — Alembic schema migrations (`0001` through `0005`).
 
 ## Order Lifecycle & Payment Gate (Phases 3–4)
 
@@ -45,12 +43,18 @@ PENDING_PAYMENT / PLACED --(customer)--------> CANCELLED
 PLACED / ACCEPTED        --(restaurant)------> CANCELLED
 ```
 
-- **Signed Webhook Verification:** `POST /api/payments/webhook` reads exact raw HTTP body bytes before JSON parsing, checks `t` within `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`, and validates `v1` using `hmac.compare_digest` over `HMAC-SHA256(secret, "<t>.<raw_body>")`.
-- **Idempotent Processing:** `payments.provider_event_id` has a unique constraint. Retries of an already recorded event return `already_processed` without modifying the order again.
-
 ## Location Architecture (Phase 5)
 
-- **High-Frequency Writes in Redis:** Riders ping `POST /api/riders/{id}/location` every ~5 seconds. Each ping executes one pipelined Redis round-trip: `GEOADD riders:geo`, `SETEX rider:heartbeat:{id} 60`, and `HSET rider:meta:{id}`.
-- **60-Second Offline Detection:** If a rider stops pinging for 60 seconds, `rider:heartbeat:{id}` expires automatically. `find_nearby_online_riders` filters out expired candidates and lazily removes them from `riders:geo`.
-- **Throttled PostgreSQL Sync:** PostgreSQL `riders.last_seen_at` is updated at most once every `RIDER_DB_SYNC_INTERVAL_SECONDS` (30s) or on offline-to-online transitions, avoiding high-frequency row lock contention on 5-second pings.
-- **Database Capacity Invariants:** `riders` enforces `capacity >= 1`, `active_orders_count >= 0`, and `active_orders_count <= capacity` via PostgreSQL `CHECK` constraints.
+- **High-Frequency Writes in Redis:** Riders ping `POST /api/riders/{id}/location` every ~5 seconds. Each ping runs one pipelined Redis round-trip (`GEOADD riders:geo`, `SETEX rider:heartbeat:{id} 60`, `HSET rider:meta:{id}`).
+- **60-Second Offline Detection:** Silent riders (>60s) lose their `rider:heartbeat:{id}` key and are filtered out of `GEOSEARCH` candidates.
+- **Throttled PostgreSQL Sync:** PostgreSQL `riders.last_seen_at` is updated at most once every 30s or on offline-to-online transitions.
+
+## Dispatch & Concurrency Strategy (Phase 6)
+
+- **Transactional Outbox:** Marking an order `READY` writes an `ORDER_READY` row to `outbox_events` inside the same database transaction as the status update, guaranteeing no job is lost if Redis is temporarily unreachable.
+- **30-Second Offer Timeout:** The dispatch worker offers `READY` orders to the nearest eligible online rider (`active_orders_count < capacity`, not previously offered for that order) with `expires_at = now + 30s`. Expired or rejected offers trigger re-dispatch to the next closest rider.
+- **Preventing Double Assignment & Capacity Overflow:**
+  1. **Consistent Lock Ordering:** Transactions lock rows in `Order -> Rider -> DispatchOffer` order via `SELECT ... FOR UPDATE`, eliminating lock-order deadlocks.
+  2. **Atomic Capacity Reservation:** Acceptance executes `UPDATE riders SET active_orders_count = active_orders_count + 1 WHERE id = :id AND active_orders_count < capacity` and rejects if `rowcount != 1`. Delivery or cancellation decrements `active_orders_count`.
+  3. **Database Constraints:** Partial unique indexes enforce at most one `PENDING` offer and at most one `ACCEPTED` offer per `order_id`, alongside `CHECK (active_orders_count <= capacity)` on `riders`.
+- **Late Acceptance Handling:** If a rider accepts after the 30-second deadline (even before the background sweep runs), `accept_offer` detects `now > expires_at` under the lock, marks the offer `EXPIRED`, re-enqueues the order, and returns `409 OFFER_EXPIRED`.

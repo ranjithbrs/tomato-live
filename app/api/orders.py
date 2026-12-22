@@ -1,12 +1,14 @@
 import uuid
 
+import redis
 from fastapi import APIRouter, Depends, Header, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_roles
-from app.models.order import Order
+from app.core.redis import get_redis_client
+from app.models.order import Order, OrderStatus
 from app.models.user import User, UserRole
 from app.schemas.order import (
     OrderCreateRequest,
@@ -18,6 +20,7 @@ from app.services.order_service import (
     get_order_for_user,
     update_order_status,
 )
+from app.services.outbox_service import publish_pending_outbox_events
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -59,6 +62,14 @@ def update_order_status_endpoint(
     payload: OrderStatusUpdateRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis_client),
 ) -> Order:
     """Transition an order along its permitted lifecycle state machine."""
-    return update_order_status(db, order_id, current_user, payload)
+    updated = update_order_status(db, order_id, current_user, payload)
+    if updated.status == OrderStatus.READY:
+        try:
+            publish_pending_outbox_events(db, redis_client)
+        except Exception:
+            # Outbox row is already durably committed; the worker will retry publishing.
+            pass
+    return updated

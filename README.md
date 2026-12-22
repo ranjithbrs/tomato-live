@@ -43,10 +43,16 @@ docker compose up -d
 alembic upgrade head
 ```
 
-6. Run the API server:
+6. Run the API server (and embedded dispatch worker when `ENABLE_EMBEDDED_WORKER=true`):
 
 ```powershell
 uvicorn app.main:app --reload
+```
+
+Or run the dispatch worker as a separate process:
+
+```powershell
+python -m app.workers.dispatch_worker
 ```
 
 - Health check: `http://127.0.0.1:8000/health`
@@ -68,6 +74,10 @@ See `.env.example` for required keys:
 - `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` — Maximum allowed clock skew/replay window in seconds (default `300`).
 - `RIDER_OFFLINE_SECONDS` — Heartbeat TTL after which a silent rider is treated as offline (default `60`).
 - `RIDER_DB_SYNC_INTERVAL_SECONDS` — Minimum interval between PostgreSQL `last_seen_at` writes per rider (default `30`).
+- `DISPATCH_RADIUS_KM` — Search radius for nearby online riders (default `5.0`).
+- `OFFER_EXPIRY_SECONDS` — Delivery offer timeout in seconds (default `30`).
+- `ENABLE_EMBEDDED_WORKER` — Runs the async queue worker inside FastAPI lifespan when `true`.
+- `WORKER_POLL_INTERVAL_SECONDS` — Worker loop interval in seconds (default `1.0`).
 
 ## API Overview
 
@@ -84,14 +94,17 @@ See `.env.example` for required keys:
 - `GET /api/restaurants` — Lists active restaurants.
 - `POST /api/orders` — Creates an order in `PENDING_PAYMENT` (`CUSTOMER`, supports `Idempotency-Key` header).
 - `GET /api/orders/{id}` — Returns order details after ownership/assignment validation.
-- `POST /api/orders/{id}/status` — Advances or cancels an order according to role and state-machine rules.
+- `POST /api/orders/{id}/status` — Advances or cancels an order; transitioning to `READY` writes an `ORDER_READY` outbox event.
 - `POST /api/payments/webhook` — Verifies `X-Signature: t=<unix>,v1=<hex HMAC-SHA256>` over raw request bytes and transitions paid orders to `PLACED` idempotently.
 
-### Riders & Live Location
+### Riders, Location & Dispatch
 
 - `POST /api/riders` — Creates a rider profile for an authenticated `RIDER` user.
 - `GET /api/riders/me` — Returns the authenticated rider's profile.
 - `POST /api/riders/{id}/location` — Ingests GPS coordinates into Redis GEO and refreshes the 60-second online heartbeat.
+- `GET /api/riders/{id}/offers` — Returns active non-expired offers as `{"offers": [{"offer_id", "order_id"}]}`.
+- `POST /api/riders/{id}/offers/{offerId}/accept` — Atomically accepts a pending offer, reserves rider capacity, and assigns the order.
+- `POST /api/riders/{id}/offers/{offerId}/reject` — Declines a pending offer and re-queues the order for another rider.
 
 All error responses follow one envelope:
 
@@ -118,7 +131,8 @@ pytest
 - **Phase 3 (Complete):** Restaurants, orders, order items, status history audit log, `Idempotency-Key` deduplication, ownership checks, and enforced order state machine.
 - **Phase 4 (Complete):** Signed payment webhook (`POST /api/payments/webhook`) with constant-time HMAC-SHA256 verification, replay window, unique `provider_event_id` idempotency, amount verification, and `PENDING_PAYMENT -> PLACED` transition.
 - **Phase 5 (Complete):** `riders` table (`0004_create_riders`), Redis GEO ingestion (`POST /api/riders/{id}/location`), 60-second heartbeat TTL offline detection, and throttled PostgreSQL `last_seen_at` sync.
-- **Phase 6 (Next):** Transactional outbox, Redis-backed dispatch worker, 30-second offer expiry, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, and concurrency race tests.
+- **Phase 6 (Complete):** Transactional outbox (`outbox_events`), Redis dispatch queue worker (`app/workers/dispatch_worker.py`), 30-second offer expiry and fallback, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, atomic capacity reservation/release, and concurrency race tests.
+- **Phase 7 (Next):** Realtime SSE tracking (`GET /api/orders/{id}/track`), ETA calculation, and data-grounded AI customer support (`POST /api/support/ask`).
 
 ## AI Usage Log
 
@@ -127,3 +141,4 @@ pytest
 - **Phase 3:** Implemented restaurant and order models, `0002_create_orders` migration, `Idempotency-Key` persistence, state-machine transition validation, ownership guards, and order tests with AI assistance; verified with `pytest`.
 - **Phase 4:** Implemented `Payment` model, `0003_create_payments` migration, raw-body HMAC-SHA256 webhook verification, replay protection, and payment webhook tests with AI assistance; verified with `pytest`.
 - **Phase 5:** Implemented `Rider` model, `0004_create_riders` migration, Redis GEO + heartbeat TTL location store, throttled DB `last_seen_at` sync, and location tests with AI assistance; verified with `pytest`.
+- **Phase 6:** Implemented `DispatchOffer` and `OutboxEvent` models (`0005_create_dispatch`), outbox publisher, async dispatch worker, atomic offer acceptance with consistent row locking and partial unique indexes, and concurrency race tests with AI assistance; verified with `pytest`.

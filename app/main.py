@@ -1,3 +1,7 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
@@ -8,6 +12,26 @@ from app.api.restaurants import router as restaurants_router
 from app.api.riders import router as riders_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
+from app.workers.dispatch_worker import run_embedded_worker_loop
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Optionally run the async dispatch worker inside the app process."""
+    settings = get_settings()
+    stop_event: asyncio.Event | None = None
+    worker_task: asyncio.Task[None] | None = None
+
+    if settings.enable_embedded_worker:
+        stop_event = asyncio.Event()
+        worker_task = asyncio.create_task(run_embedded_worker_loop(stop_event))
+
+    try:
+        yield
+    finally:
+        if stop_event is not None and worker_task is not None:
+            stop_event.set()
+            await worker_task
 
 
 def create_app() -> FastAPI:
@@ -20,6 +44,7 @@ def create_app() -> FastAPI:
         description="Food ordering, automatic rider dispatch, and real-time delivery tracking API.",
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     register_exception_handlers(app)

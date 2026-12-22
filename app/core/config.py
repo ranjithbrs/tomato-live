@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     rider_offline_seconds: int = 60
     rider_db_sync_interval_seconds: int = 30
 
+    dispatch_radius_km: float = 5.0
+    offer_expiry_seconds: int = 30
+    enable_embedded_worker: bool = False
+    worker_poll_interval_seconds: float = 1.0
+
 
 @lru_cache
 def get_settings() -> Settings:

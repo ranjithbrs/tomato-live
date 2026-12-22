@@ -9,12 +9,18 @@ from app.core.dependencies import require_roles
 from app.core.redis import get_redis_client
 from app.models.rider import Rider
 from app.models.user import User, UserRole
+from app.schemas.dispatch import (
+    AcceptOfferResponse,
+    RejectOfferResponse,
+    RiderOffersResponse,
+)
 from app.schemas.rider import (
     RiderCreateRequest,
     RiderLocationResponse,
     RiderLocationUpdateRequest,
     RiderResponse,
 )
+from app.services.dispatch_service import accept_offer, list_rider_offers, reject_offer
 from app.services.rider_service import (
     get_own_rider_profile,
     record_rider_location,
@@ -63,3 +69,41 @@ def update_rider_location_endpoint(
         current_user=current_user,
         payload=payload,
     )
+
+
+@router.get("/{rider_id}/offers", response_model=RiderOffersResponse)
+def get_rider_offers_endpoint(
+    rider_id: uuid.UUID,
+    current_user: User = Depends(require_roles(UserRole.RIDER, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> RiderOffersResponse:
+    """Return active non-expired dispatch offers for this rider."""
+    return list_rider_offers(db, rider_id, current_user)
+
+
+@router.post(
+    "/{rider_id}/offers/{offer_id}/accept",
+    response_model=AcceptOfferResponse,
+)
+def accept_rider_offer_endpoint(
+    rider_id: uuid.UUID,
+    offer_id: uuid.UUID,
+    current_user: User = Depends(require_roles(UserRole.RIDER, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> AcceptOfferResponse:
+    """Atomically accept a pending delivery offer and reserve rider capacity."""
+    return accept_offer(db, rider_id, offer_id, current_user)
+
+
+@router.post(
+    "/{rider_id}/offers/{offer_id}/reject",
+    response_model=RejectOfferResponse,
+)
+def reject_rider_offer_endpoint(
+    rider_id: uuid.UUID,
+    offer_id: uuid.UUID,
+    current_user: User = Depends(require_roles(UserRole.RIDER, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> RejectOfferResponse:
+    """Decline a pending delivery offer so dispatch can try another rider."""
+    return reject_offer(db, rider_id, offer_id, current_user)
