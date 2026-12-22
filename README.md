@@ -6,8 +6,9 @@ Backend service for food ordering, automated rider dispatch, and live delivery t
 
 - **API:** Python, FastAPI, Uvicorn
 - **Database:** PostgreSQL, SQLAlchemy 2, Alembic
-- **Cache & Geo:** Redis, Redis GEO
+- **Cache & Geo:** Redis, Redis GEO, Redis Pub/Sub
 - **Auth:** JWT (`PyJWT`), password hashing (`bcrypt`), role-based access control
+- **Realtime:** Server-Sent Events (SSE)
 - **Testing:** Pytest, HTTPX
 
 ## Local Setup
@@ -78,6 +79,8 @@ See `.env.example` for required keys:
 - `OFFER_EXPIRY_SECONDS` — Delivery offer timeout in seconds (default `30`).
 - `ENABLE_EMBEDDED_WORKER` — Runs the async queue worker inside FastAPI lifespan when `true`.
 - `WORKER_POLL_INTERVAL_SECONDS` — Worker loop interval in seconds (default `1.0`).
+- `AVERAGE_RIDER_SPEED_KMH` — Speed used for distance-based ETA estimates (default `25.0`).
+- `SSE_KEEPALIVE_SECONDS` — Interval for SSE `: keepalive` comments (default `15.0`).
 
 ## API Overview
 
@@ -106,6 +109,11 @@ See `.env.example` for required keys:
 - `POST /api/riders/{id}/offers/{offerId}/accept` — Atomically accepts a pending offer, reserves rider capacity, and assigns the order.
 - `POST /api/riders/{id}/offers/{offerId}/reject` — Declines a pending offer and re-queues the order for another rider.
 
+### Realtime Tracking & AI Support
+
+- `GET /api/orders/{id}/track` — SSE stream emitting initial `snapshot`, live `status_update` / `location_update` frames, and estimated ETA updates (`CUSTOMER` owner or `ADMIN`).
+- `POST /api/support/ask` — Grounded delivery support using `get_order_status`, `get_rider_location`, `calculate_order_eta`, and `classify_delay_reason`.
+
 All error responses follow one envelope:
 
 ```json
@@ -132,7 +140,8 @@ pytest
 - **Phase 4 (Complete):** Signed payment webhook (`POST /api/payments/webhook`) with constant-time HMAC-SHA256 verification, replay window, unique `provider_event_id` idempotency, amount verification, and `PENDING_PAYMENT -> PLACED` transition.
 - **Phase 5 (Complete):** `riders` table (`0004_create_riders`), Redis GEO ingestion (`POST /api/riders/{id}/location`), 60-second heartbeat TTL offline detection, and throttled PostgreSQL `last_seen_at` sync.
 - **Phase 6 (Complete):** Transactional outbox (`outbox_events`), Redis dispatch queue worker (`app/workers/dispatch_worker.py`), 30-second offer expiry and fallback, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, atomic capacity reservation/release, and concurrency race tests.
-- **Phase 7 (Next):** Realtime SSE tracking (`GET /api/orders/{id}/track`), ETA calculation, and data-grounded AI customer support (`POST /api/support/ask`).
+- **Phase 7 (Complete):** Distance/speed ETA estimate (`eta_service`), SSE live tracking (`GET /api/orders/{id}/track`) over Redis Pub/Sub, and data-grounded AI support (`POST /api/support/ask`) with exact backend tool calls.
+- **Phase 8 (Next):** Evaluation endpoint (`POST /api/eval/actors`), load/simulator script, Docker/live deployment verification, and final documentation.
 
 ## AI Usage Log
 
@@ -142,3 +151,4 @@ pytest
 - **Phase 4:** Implemented `Payment` model, `0003_create_payments` migration, raw-body HMAC-SHA256 webhook verification, replay protection, and payment webhook tests with AI assistance; verified with `pytest`.
 - **Phase 5:** Implemented `Rider` model, `0004_create_riders` migration, Redis GEO + heartbeat TTL location store, throttled DB `last_seen_at` sync, and location tests with AI assistance; verified with `pytest`.
 - **Phase 6:** Implemented `DispatchOffer` and `OutboxEvent` models (`0005_create_dispatch`), outbox publisher, async dispatch worker, atomic offer acceptance with consistent row locking and partial unique indexes, and concurrency race tests with AI assistance; verified with `pytest`.
+- **Phase 7:** Implemented `eta_service`, Redis Pub/Sub SSE tracking (`GET /api/orders/{id}/track`), grounded AI support tools (`POST /api/support/ask`), and tracking/support tests with AI assistance; verified with `pytest`.

@@ -21,6 +21,7 @@ from app.services.order_service import (
     update_order_status,
 )
 from app.services.outbox_service import publish_pending_outbox_events
+from app.services.tracking_service import publish_order_tracking_event
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -66,6 +67,7 @@ def update_order_status_endpoint(
 ) -> Order:
     """Transition an order along its permitted lifecycle state machine."""
     updated = update_order_status(db, order_id, current_user, payload)
+    publish_order_tracking_event(redis_client, updated, event_type="status_update")
     if updated.status == OrderStatus.READY:
         try:
             publish_pending_outbox_events(db, redis_client)

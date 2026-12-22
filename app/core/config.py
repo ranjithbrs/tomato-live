@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     enable_embedded_worker: bool = False
     worker_poll_interval_seconds: float = 1.0
 
+    average_rider_speed_kmh: float = 25.0
+    sse_keepalive_seconds: float = 15.0
+
 
 @lru_cache
 def get_settings() -> Settings:

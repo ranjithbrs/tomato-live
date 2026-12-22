@@ -9,6 +9,7 @@ from app.core.dependencies import require_roles
 from app.core.redis import get_redis_client
 from app.models.rider import Rider
 from app.models.user import User, UserRole
+from app.repositories.order_repository import get_order_by_id
 from app.schemas.dispatch import (
     AcceptOfferResponse,
     RejectOfferResponse,
@@ -25,6 +26,10 @@ from app.services.rider_service import (
     get_own_rider_profile,
     record_rider_location,
     register_rider_profile,
+)
+from app.services.tracking_service import (
+    publish_order_tracking_event,
+    publish_rider_tracking_updates,
 )
 
 router = APIRouter(prefix="/api/riders", tags=["Riders"])
@@ -62,13 +67,21 @@ def update_rider_location_endpoint(
     redis_client: redis.Redis = Depends(get_redis_client),
 ) -> RiderLocationResponse:
     """Update a rider's latest GPS coordinates in Redis GEO and refresh online TTL."""
-    return record_rider_location(
+    result = record_rider_location(
         db=db,
         redis_client=redis_client,
         rider_id=rider_id,
         current_user=current_user,
         payload=payload,
     )
+    publish_rider_tracking_updates(
+        db=db,
+        redis_client=redis_client,
+        rider_id=rider_id,
+        new_lat=payload.lat,
+        new_lng=payload.lng,
+    )
+    return result
 
 
 @router.get("/{rider_id}/offers", response_model=RiderOffersResponse)
@@ -90,9 +103,16 @@ def accept_rider_offer_endpoint(
     offer_id: uuid.UUID,
     current_user: User = Depends(require_roles(UserRole.RIDER, UserRole.ADMIN)),
     db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis_client),
 ) -> AcceptOfferResponse:
     """Atomically accept a pending delivery offer and reserve rider capacity."""
-    return accept_offer(db, rider_id, offer_id, current_user)
+    result = accept_offer(db, rider_id, offer_id, current_user)
+    order = get_order_by_id(db, result.order_id)
+    if order is not None:
+        publish_order_tracking_event(
+            redis_client, order, event_type="rider_assigned"
+        )
+    return result
 
 
 @router.post(
