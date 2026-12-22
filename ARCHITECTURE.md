@@ -27,13 +27,13 @@ PostgreSQL         Redis
 - `app/core/errors.py` — `AppError` domain exception and global handlers enforcing a single `{ "error": { "code", "message", "details" } }` envelope.
 - `app/core/security.py` — `bcrypt` password hashing and `PyJWT` token creation/verification.
 - `app/core/dependencies.py` — `get_current_user` and `require_roles(...)` authorization dependencies.
-- `app/models/` — SQLAlchemy ORM models (`User`, `Restaurant`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`).
+- `app/models/` — SQLAlchemy ORM models (`User`, `Restaurant`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`, `Payment`).
 - `app/repositories/` — Database query helpers per domain.
-- `app/services/` — Business rules, idempotency handling, and state-machine enforcement.
-- `app/api/` — HTTP routers for health, authentication, restaurants, and orders.
-- `migrations/` — Alembic schema migrations (`0001_create_users`, `0002_create_orders`).
+- `app/services/` — Business rules, idempotency handling, payment verification, and state-machine enforcement.
+- `app/api/` — HTTP routers for health, authentication, restaurants, orders, and payments.
+- `migrations/` — Alembic schema migrations (`0001_create_users`, `0002_create_orders`, `0003_create_payments`).
 
-## Order Lifecycle & Idempotency (Phase 3)
+## Order Lifecycle & Payment Gate (Phases 3–4)
 
 ```text
 PENDING_PAYMENT --(verified payment webhook)--> PLACED
@@ -45,6 +45,6 @@ PENDING_PAYMENT / PLACED --(customer)--------> CANCELLED
 PLACED / ACCEPTED        --(restaurant)------> CANCELLED
 ```
 
-- **Payment Gate:** Orders start in `PENDING_PAYMENT`. Restaurants cannot move an order to `ACCEPTED` until payment verification succeeds and transitions the order to `PLACED`.
-- **Idempotent Creation:** `POST /api/orders` hashes the canonical request body and stores a unique `(user_id, operation, idempotency_key)` row in `idempotency_records`. Repeating the same key and payload replays the original order; reusing the key with a different payload returns `409 IDEMPOTENCY_CONFLICT`.
-- **Server-Side Totals:** `Order.total` is calculated from validated item quantities and prices on the server using `Numeric(10, 2)` precision.
+- **Signed Webhook Verification:** `POST /api/payments/webhook` reads exact raw HTTP body bytes before JSON parsing, checks `t` within `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`, and validates `v1` using `hmac.compare_digest` over `HMAC-SHA256(secret, "<t>.<raw_body>")`.
+- **Idempotent Processing:** `payments.provider_event_id` has a unique constraint. Retries of an already recorded event return `already_processed` without modifying the order again.
+- **Amount & State Validation:** On `payment.succeeded`, the order row is locked (`FOR UPDATE`), `amount == order.total` is verified, and `PENDING_PAYMENT -> PLACED` is committed atomically alongside the `Payment` and `OrderStatusHistory` rows.

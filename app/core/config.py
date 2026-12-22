@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440
 
+    payment_webhook_secret: str = ""
+    payment_webhook_tolerance_seconds: int = 300
+
 
 @lru_cache
 def get_settings() -> Settings:

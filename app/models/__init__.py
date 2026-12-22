@@ -6,6 +6,7 @@ from app.models.order import (
     OrderStatusHistory,
     PaymentStatus,
 )
+from app.models.payment import Payment
 from app.models.restaurant import Restaurant
 from app.models.user import User, UserRole
 
@@ -15,6 +16,7 @@ __all__ = [
     "OrderItem",
     "OrderStatus",
     "OrderStatusHistory",
+    "Payment",
     "PaymentStatus",
     "Restaurant",
     "User",
