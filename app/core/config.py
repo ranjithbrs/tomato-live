@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     payment_webhook_secret: str = ""
     payment_webhook_tolerance_seconds: int = 300
 
+    rider_offline_seconds: int = 60
+    rider_db_sync_interval_seconds: int = 30
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -20,6 +20,7 @@ def get_order_by_id(
             joinedload(Order.items),
             joinedload(Order.status_history),
             joinedload(Order.restaurant),
+            joinedload(Order.assigned_rider),
         )
         .where(Order.id == order_id)
     )

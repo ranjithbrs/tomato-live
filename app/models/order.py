@@ -63,6 +63,7 @@ class Order(Base):
     )
     assigned_rider_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
+        ForeignKey("riders.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )
@@ -111,6 +112,7 @@ class Order(Base):
 
     customer = relationship("User")
     restaurant = relationship("Restaurant")
+    assigned_rider = relationship("Rider")
     items = relationship(
         "OrderItem",
         back_populates="order",

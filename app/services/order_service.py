@@ -192,8 +192,11 @@ def _assert_order_access(order: Order, user: User) -> None:
         return
     if user.role == UserRole.RESTAURANT and order.restaurant.owner_id == user.id:
         return
-    if user.role == UserRole.RIDER and order.assigned_rider_id == user.id:
-        return
+    if user.role == UserRole.RIDER:
+        if order.assigned_rider is not None and order.assigned_rider.user_id == user.id:
+            return
+        if order.assigned_rider_id == user.id:
+            return
 
     raise AppError(
         status_code=status.HTTP_403_FORBIDDEN,

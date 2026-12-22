@@ -203,7 +203,14 @@ def test_order_state_machine_and_role_permissions(
     _, rest_token = _register_and_login(client, "rest4@example.com", "RESTAURANT")
     restaurant_id = _create_restaurant(client, rest_token)
     _, cust_token = _register_and_login(client, "cust4@example.com", "CUSTOMER")
-    rider_id, rider_token = _register_and_login(client, "rider4@example.com", "RIDER")
+    _, rider_token = _register_and_login(client, "rider4@example.com", "RIDER")
+    rider_profile_res = client.post(
+        "/api/riders",
+        headers={"Authorization": f"Bearer {rider_token}"},
+        json={"capacity": 2},
+    )
+    assert rider_profile_res.status_code == 201
+    rider_profile_id = rider_profile_res.json()["id"]
 
     created = client.post(
         "/api/orders",
@@ -220,7 +227,7 @@ def test_order_state_machine_and_role_permissions(
     assert order is not None
     order.status = OrderStatus.PLACED
     order.payment_status = PaymentStatus.SUCCEEDED
-    order.assigned_rider_id = uuid.UUID(rider_id)
+    order.assigned_rider_id = uuid.UUID(rider_profile_id)
     db_session.commit()
 
     # Invalid skip: PLACED -> READY is illegal.

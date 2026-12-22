@@ -8,6 +8,7 @@ from app.models.order import (
 )
 from app.models.payment import Payment
 from app.models.restaurant import Restaurant
+from app.models.rider import Rider
 from app.models.user import User, UserRole
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "Payment",
     "PaymentStatus",
     "Restaurant",
+    "Rider",
     "User",
     "UserRole",
 ]
