@@ -27,14 +27,24 @@ PostgreSQL         Redis
 - `app/core/errors.py` — `AppError` domain exception and global handlers enforcing a single `{ "error": { "code", "message", "details" } }` envelope.
 - `app/core/security.py` — `bcrypt` password hashing and `PyJWT` token creation/verification.
 - `app/core/dependencies.py` — `get_current_user` and `require_roles(...)` authorization dependencies.
-- `app/models/user.py` — `User` entity and `UserRole` enum (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`).
-- `app/repositories/user_repository.py` — Database queries for user lookup and persistence.
-- `app/services/auth_service.py` — Registration and credential verification rules.
-- `app/api/health.py` & `app/api/auth.py` — HTTP endpoints for health checks and authentication.
-- `migrations/` — Alembic schema migrations (`0001_create_users`).
+- `app/models/` — SQLAlchemy ORM models (`User`, `Restaurant`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`).
+- `app/repositories/` — Database query helpers per domain.
+- `app/services/` — Business rules, idempotency handling, and state-machine enforcement.
+- `app/api/` — HTTP routers for health, authentication, restaurants, and orders.
+- `migrations/` — Alembic schema migrations (`0001_create_users`, `0002_create_orders`).
 
-## Authentication & Authorization Decisions
+## Order Lifecycle & Idempotency (Phase 3)
 
-- **Bcrypt + PyJWT directly:** Uses `bcrypt` directly instead of `passlib` to avoid Python 3.14 compatibility issues, and `PyJWT` for stateless HS256 Bearer tokens carrying `sub` (user UUID) and `role`.
-- **Self-registration guard:** Public `POST /api/auth/register` permits `CUSTOMER`, `RESTAURANT`, and `RIDER` roles and rejects `ADMIN` self-registration with `403`.
-- **Portable role constraint:** `users.role` uses a non-native SQLAlchemy `Enum` with a database `CHECK` constraint so future migrations remain simple while invalid roles are still rejected at the database layer.
+```text
+PENDING_PAYMENT --(verified payment webhook)--> PLACED
+PLACED          --(restaurant)---------------> ACCEPTED
+ACCEPTED        --(restaurant)---------------> READY
+READY           --(assigned rider)-----------> PICKED_UP
+PICKED_UP       --(assigned rider)-----------> DELIVERED
+PENDING_PAYMENT / PLACED --(customer)--------> CANCELLED
+PLACED / ACCEPTED        --(restaurant)------> CANCELLED
+```
+
+- **Payment Gate:** Orders start in `PENDING_PAYMENT`. Restaurants cannot move an order to `ACCEPTED` until payment verification succeeds and transitions the order to `PLACED`.
+- **Idempotent Creation:** `POST /api/orders` hashes the canonical request body and stores a unique `(user_id, operation, idempotency_key)` row in `idempotency_records`. Repeating the same key and payload replays the original order; reusing the key with a different payload returns `409 IDEMPOTENCY_CONFLICT`.
+- **Server-Side Totals:** `Order.total` is calculated from validated item quantities and prices on the server using `Numeric(10, 2)` precision.
