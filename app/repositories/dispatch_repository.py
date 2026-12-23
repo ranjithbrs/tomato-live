@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.dispatch import DispatchOffer, DispatchOfferStatus
@@ -58,6 +58,20 @@ def get_offered_rider_ids_for_order(
     """Return rider IDs that already received an offer for this order."""
     stmt = select(DispatchOffer.rider_id).where(DispatchOffer.order_id == order_id)
     return set(db.scalars(stmt).all())
+
+
+def count_active_pending_offers_for_rider(
+    db: Session,
+    rider_id: uuid.UUID,
+    now_utc: datetime,
+) -> int:
+    """Count unexpired PENDING offers currently held by a rider."""
+    stmt = select(func.count(DispatchOffer.id)).where(
+        DispatchOffer.rider_id == rider_id,
+        DispatchOffer.status == DispatchOfferStatus.PENDING,
+        DispatchOffer.expires_at > now_utc,
+    )
+    return int(db.scalar(stmt) or 0)
 
 
 def get_expired_pending_offers(

@@ -37,7 +37,7 @@ def run_dispatch_tick(
     db: Session,
     redis_client: redis.Redis,
     *,
-    max_jobs: int = 50,
+    max_jobs: int = 200,
     check_queue: bool = True,
 ) -> dict[str, int]:
     """Process outbox publishing, offer expirations, and queued dispatch jobs once."""
@@ -87,6 +87,7 @@ async def run_embedded_worker_loop(stop_event: asyncio.Event) -> None:
 
             # Check Redis queue when woken or every 5 idle cycles to stay friendly to free Redis quotas.
             should_check_queue = woken or (idle_cycles % 5 == 0)
+            stats = {"published": 0, "expired": 0, "dispatched": 0}
             try:
                 with SessionLocal() as db:
                     stats = await asyncio.to_thread(
@@ -103,12 +104,17 @@ async def run_embedded_worker_loop(stop_event: asyncio.Event) -> None:
                 logger.exception("Error inside embedded dispatch worker tick")
                 idle_cycles += 1
 
+            wait_timeout = (
+                0.05
+                if stats["dispatched"] >= 50 or stats["published"] >= 100
+                else settings.worker_poll_interval_seconds
+            )
             stop_wait = asyncio.create_task(stop_event.wait())
             wake_wait = asyncio.create_task(_wake_event.wait())
             try:
                 await asyncio.wait(
                     {stop_wait, wake_wait},
-                    timeout=settings.worker_poll_interval_seconds,
+                    timeout=wait_timeout,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             finally:

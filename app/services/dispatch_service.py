@@ -14,6 +14,7 @@ from app.models.order import OrderStatus
 from app.models.rider import Rider
 from app.models.user import User, UserRole
 from app.repositories.dispatch_repository import (
+    count_active_pending_offers_for_rider,
     get_active_offers_for_rider,
     get_expired_pending_offers,
     get_offer_by_id,
@@ -68,7 +69,7 @@ def attempt_dispatch_for_order(
         lat=order.restaurant.lat,
         lng=order.restaurant.lng,
         radius_km=settings.dispatch_radius_km,
-        count=50,
+        count=200,
     )
     if not nearby_candidates:
         return None
@@ -82,7 +83,10 @@ def attempt_dispatch_for_order(
         rider = get_rider_by_id(db, candidate_rider_id, for_update=True)
         if rider is None or not rider.is_online:
             continue
-        if rider.active_orders_count >= rider.capacity:
+        pending_count = count_active_pending_offers_for_rider(
+            db, rider.id, current_time
+        )
+        if rider.active_orders_count + pending_count >= rider.capacity:
             continue
 
         offer = DispatchOffer(

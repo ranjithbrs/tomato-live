@@ -16,6 +16,9 @@ settings = get_settings()
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
+    pool_size=15,
+    max_overflow=25,
+    pool_timeout=30,
 )
 
 SessionLocal = sessionmaker(

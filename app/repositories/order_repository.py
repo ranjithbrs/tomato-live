@@ -1,7 +1,7 @@
 import uuid
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.idempotency import IdempotencyRecord
 from app.models.order import Order
@@ -17,16 +17,16 @@ def get_order_by_id(
     stmt = (
         select(Order)
         .options(
-            joinedload(Order.items),
-            joinedload(Order.status_history),
-            joinedload(Order.restaurant),
-            joinedload(Order.assigned_rider),
+            selectinload(Order.items),
+            selectinload(Order.status_history),
+            selectinload(Order.restaurant),
+            selectinload(Order.assigned_rider),
         )
         .where(Order.id == order_id)
     )
     if for_update:
         stmt = stmt.with_for_update()
-    return db.scalars(stmt).unique().first()
+    return db.scalar(stmt)
 
 
 def get_idempotency_record(

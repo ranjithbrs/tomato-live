@@ -31,7 +31,11 @@ def main() -> None:
     parser.add_argument("--webhook-secret", default="whsec_aiopen_r2_test")
     args = parser.parse_args()
 
-    client = httpx.Client(base_url=args.base_url, timeout=15.0)
+    client = httpx.Client(
+        base_url=args.base_url,
+        timeout=30.0,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+    )
 
     print(f"Seeding {args.riders} riders, {args.restaurants} restaurants, {args.customers} customers...")
     actors = client.post(
@@ -106,36 +110,40 @@ def main() -> None:
 
         return order["id"]
 
-    with ThreadPoolExecutor(max_workers=16) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(ping_rider, riders))
         order_ids = list(pool.map(create_ready_order, range(args.orders)))
 
     print(f"Created and marked READY: {len(order_ids)} orders. Polling rider offers...")
-    time.sleep(2.0)
 
     assigned_orders: set[str] = set()
     accepted_count = 0
+    deadline = time.time() + 25.0
 
-    for rider in riders:
-        ping_rider(rider)
-        offers_res = client.get(
-            f"/api/riders/{rider['id']}/offers",
-            headers={"Authorization": f"Bearer {rider['token']}"},
-        )
-        if offers_res.status_code != 200:
-            continue
-        for offer in offers_res.json().get("offers", []):
-            acc = client.post(
-                f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept",
+    while len(assigned_orders) < len(order_ids) and time.time() < deadline:
+        progressed = False
+        for rider in riders:
+            offers_res = client.get(
+                f"/api/riders/{rider['id']}/offers",
                 headers={"Authorization": f"Bearer {rider['token']}"},
             )
-            if acc.status_code == 200:
-                order_id = offer["order_id"]
-                assert order_id not in assigned_orders, f"Double assignment detected on {order_id}"
-                assigned_orders.add(order_id)
-                accepted_count += 1
+            if offers_res.status_code != 200:
+                continue
+            for offer in offers_res.json().get("offers", []):
+                acc = client.post(
+                    f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept",
+                    headers={"Authorization": f"Bearer {rider['token']}"},
+                )
+                if acc.status_code == 200:
+                    order_id = offer["order_id"]
+                    assert order_id not in assigned_orders, f"Double assignment detected on {order_id}"
+                    assigned_orders.add(order_id)
+                    accepted_count += 1
+                    progressed = True
+        if not progressed:
+            time.sleep(0.5)
 
-    print(f"Simulation complete: {accepted_count} offers accepted, 0 double assignments.")
+    print(f"Simulation complete: {accepted_count}/{len(order_ids)} offers accepted, 0 double assignments.")
 
 
 if __name__ == "__main__":
