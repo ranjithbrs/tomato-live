@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     average_rider_speed_kmh: float = 25.0
     sse_keepalive_seconds: float = 15.0
 
+    enable_eval_endpoints: bool = False
+
 
 @lru_cache
 def get_settings() -> Settings:

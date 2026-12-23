@@ -22,6 +22,7 @@ from app.services.order_service import (
 )
 from app.services.outbox_service import publish_pending_outbox_events
 from app.services.tracking_service import publish_order_tracking_event
+from app.workers.dispatch_worker import notify_dispatch_worker
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -74,4 +75,5 @@ def update_order_status_endpoint(
         except Exception:
             # Outbox row is already durably committed; the worker will retry publishing.
             pass
+        notify_dispatch_worker()
     return updated

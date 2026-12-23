@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.eval import router as eval_router
 from app.api.health import router as health_router
 from app.api.orders import router as orders_router
 from app.api.payments import router as payments_router
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(riders_router)
     app.include_router(tracking_router)
     app.include_router(support_router)
+    app.include_router(eval_router)
     return app
 
 

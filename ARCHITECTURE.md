@@ -2,7 +2,7 @@
 
 ## Overview
 
-Tomato Live is structured as a modular monolith built on FastAPI, PostgreSQL, and Redis. Each domain keeps its data models, schemas, business rules, and HTTP handlers separated inside `app/` without splitting into premature microservices.
+Tomato Live is structured as a modular monolith built on FastAPI, PostgreSQL, and Redis. It keeps domain boundaries separated inside `app/` while deploying cleanly as one container with an optional standalone or embedded dispatch worker.
 
 ```text
 Client / Evaluation Harness
@@ -22,18 +22,30 @@ PostgreSQL         Redis
 (Source of truth)  (Live rider GEO, heartbeats, pub/sub, queue)
 ```
 
-## Module Layout
+## Module Responsibilities
 
-- `app/main.py` — FastAPI application factory, router registration, global exception handlers, and optional embedded worker lifespan.
-- `app/core/` — Typed config (`config.py`), SQLAlchemy setup (`database.py`), Redis client (`redis.py`), unified error handlers (`errors.py`), JWT/bcrypt security (`security.py`), and RBAC dependencies (`dependencies.py`).
-- `app/models/` — SQLAlchemy ORM models (`User`, `Restaurant`, `Rider`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`, `Payment`, `DispatchOffer`, `OutboxEvent`).
-- `app/repositories/` — Database query helpers per domain.
-- `app/services/` — Business rules, idempotency, payment verification, state machine, Redis GEO location, outbox publishing, dispatch engine, ETA estimation, SSE tracking, and AI support tools.
-- `app/workers/dispatch_worker.py` — Async queue worker for outbox publishing, offer expiration, and nearest-rider offer creation.
-- `app/api/` — HTTP routers for health, authentication, restaurants, orders, payments, riders, tracking, and support.
-- `migrations/` — Alembic schema migrations (`0001` through `0005`).
+- `app/main.py` — Application factory, router registration, unified error handlers, and optional embedded worker lifespan.
+- `app/core/` — Configuration (`config.py`), SQLAlchemy engine/sessions (`database.py`), Redis client (`redis.py`), error envelope (`errors.py`), JWT/bcrypt security (`security.py`), and RBAC dependencies (`dependencies.py`).
+- `app/models/` — Relational schema (`User`, `Restaurant`, `Rider`, `Order`, `OrderItem`, `OrderStatusHistory`, `IdempotencyRecord`, `Payment`, `DispatchOffer`, `OutboxEvent`).
+- `app/repositories/` — Data access queries and row-locking queries.
+- `app/services/` — Business rules across auth, restaurants, orders, payments, rider location, outbox, dispatch, ETA, SSE tracking, AI support, and evaluation actor seeding.
+- `app/workers/dispatch_worker.py` — Queue-driven worker publishing outbox events, expiring 30-second offers, and creating nearest-rider offers.
+- `app/api/` — HTTP and SSE endpoints.
+- `migrations/` — Alembic versioned schema migrations (`0001` through `0005`).
 
-## Order Lifecycle & Payment Gate (Phases 3–4)
+## Database Relationships
+
+- `users (1) -> (0..N) restaurants` (`restaurants.owner_id`)
+- `users (1) -> (0..1) riders` (`riders.user_id`, unique)
+- `users (1) -> (0..N) orders` (`orders.customer_id`)
+- `restaurants (1) -> (0..N) orders` (`orders.restaurant_id`)
+- `riders (1) -> (0..N) orders` (`orders.assigned_rider_id`)
+- `orders (1) -> (1..N) order_items` & `order_status_history`
+- `orders (1) -> (0..N) payments` (`payments.provider_event_id` unique)
+- `orders (1) -> (0..N) dispatch_offers` (partial unique indexes for `PENDING` and `ACCEPTED`)
+- `users (1) -> (0..N) idempotency_records` (unique `(user_id, operation, idempotency_key)`)
+
+## Order Lifecycle & Payment Workflow
 
 ```text
 PENDING_PAYMENT --(verified payment webhook)--> PLACED
@@ -45,20 +57,26 @@ PENDING_PAYMENT / PLACED --(customer)--------> CANCELLED
 PLACED / ACCEPTED        --(restaurant)------> CANCELLED
 ```
 
-## Location Architecture (Phase 5)
+- `POST /api/payments/webhook` reads exact raw body bytes, checks timestamp skew (`<= 300s`), verifies `X-Signature` using `hmac.compare_digest`, enforces `amount == order.total`, and commits `Payment`, `Order.status = PLACED`, and `OrderStatusHistory` atomically.
 
-- **High-Frequency Writes in Redis:** Riders ping `POST /api/riders/{id}/location` every ~5 seconds. Each ping runs one pipelined Redis round-trip (`GEOADD riders:geo`, `SETEX rider:heartbeat:{id} 60`, `HSET rider:meta:{id}`).
-- **60-Second Offline Detection:** Silent riders (>60s) lose their `rider:heartbeat:{id}` key and are filtered out of `GEOSEARCH` candidates.
-- **Throttled PostgreSQL Sync:** PostgreSQL `riders.last_seen_at` is updated at most once every 30s or on offline-to-online transitions.
+## Dispatch & Concurrency Strategy
 
-## Dispatch & Concurrency Strategy (Phase 6)
+- **Transactional Outbox:** Transitioning an order to `READY` writes an `ORDER_READY` row to `outbox_events` in the same database transaction, preventing lost jobs if Redis is briefly unreachable.
+- **Offer Lifecycle & Timeout:** The worker selects the nearest online rider via Redis GEO who has `active_orders_count < capacity` and no prior offer for the order, creating a `PENDING` offer expiring in 30 seconds. Expired or rejected offers re-enqueue the order for the next closest rider.
+- **Preventing Double Assignment & Capacity Overflow:**
+  1. Consistent lock order (`Order -> Rider -> DispatchOffer` via `SELECT ... FOR UPDATE`) eliminates deadlocks.
+  2. `accept_offer` executes `UPDATE riders SET active_orders_count = active_orders_count + 1 WHERE id = :id AND active_orders_count < capacity` and aborts if `rowcount != 1`.
+  3. PostgreSQL partial unique indexes enforce at most one `PENDING` offer and at most one `ACCEPTED` offer per `order_id`, backed by `CHECK (active_orders_count <= capacity)` on `riders`.
+  4. Late acceptances (`now > expires_at`) are rejected with `409 OFFER_EXPIRED`, mark the offer `EXPIRED`, and re-queue the order.
 
-- **Transactional Outbox:** Marking an order `READY` writes an `ORDER_READY` row to `outbox_events` inside the same database transaction as the status update.
-- **30-Second Offer Timeout:** The dispatch worker offers `READY` orders to the nearest eligible online rider (`active_orders_count < capacity`) with `expires_at = now + 30s`. Expired or rejected offers trigger re-dispatch to the next closest rider.
-- **Preventing Double Assignment & Capacity Overflow:** Consistent row lock ordering (`Order -> Rider -> DispatchOffer` with `SELECT ... FOR UPDATE`), atomic `UPDATE riders SET active_orders_count = active_orders_count + 1 WHERE active_orders_count < capacity`, and partial unique indexes on `dispatch_offers` (`status = 'PENDING'` and `status = 'ACCEPTED'`).
+## Location, Tracking & AI Support
 
-## Realtime Tracking, ETA & AI Support (Phase 7)
+- **Location Scaling:** 5-second GPS pings write only to Redis (`GEOADD`, `SETEX` 60s TTL heartbeat, `HSET` metadata) in a single pipeline, syncing `riders.last_seen_at` to PostgreSQL at most once every 30s.
+- **SSE Tracking & ETA:** `GET /api/orders/{id}/track` verifies ownership, emits a `snapshot` immediately on connect/reconnect, and streams `status_update` / `location_update` events from Redis Pub/Sub alongside Haversine/speed ETA estimates (`is_estimate: true`).
+- **AI Support:** `POST /api/support/ask` enforces customer ownership and answers strictly from `get_order_status`, `get_rider_location`, `calculate_order_eta`, and `classify_delay_reason`.
 
-- **SSE Tracking (`GET /api/orders/{id}/track`):** Verifies customer/admin ownership, immediately emits a `snapshot` event (supporting seamless reconnects), and streams `status_update` and `location_update` frames via Redis Pub/Sub channel `order:track:{order_id}`. Location updates only emit when an assigned rider moves >= 25m to keep stream traffic bounded.
-- **Estimated ETA:** `compute_order_eta` calculates Haversine leg distance (`rider -> restaurant -> customer` before `PICKED_UP`, `rider -> customer` after `PICKED_UP`) divided by `AVERAGE_RIDER_SPEED_KMH`. All ETA responses set `is_estimate: true` and do not claim live road traffic accuracy.
-- **Grounded AI Support (`POST /api/support/ask`):** Enforces customer ownership and answers strictly from four backend tools (`get_order_status`, `get_rider_location`, `calculate_order_eta`, `classify_delay_reason`). Missing rider locations or ETAs are reported explicitly rather than invented, and state-mutating requests are refused.
+## Technical Trade-Offs
+
+- **Modular Monolith vs. Microservices:** Chosen to ship reliably in 5 days with ACID transactions across orders, outbox, and dispatch while keeping a standalone worker entrypoint ready to scale horizontally.
+- **Embedded Worker Flag + Wake Signal:** `ENABLE_EMBEDDED_WORKER=true` allows single-container free-tier deployment (Render) and uses an in-process wake event + throttled idle sweeps to stay well inside Upstash Redis's free-tier command quota.
+- **Haversine ETA vs. External Routing API:** Keeps ETA fast, free, and dependency-free while explicitly labeling all ETAs as estimates.

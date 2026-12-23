@@ -1,13 +1,24 @@
 # Tomato Live
 
-Backend service for food ordering, automated rider dispatch, and live delivery tracking.
+Backend service for food ordering, automated rider dispatch, and real-time delivery tracking built for AccioJob AI Open Round 2.
+
+## Features
+
+- **Role-Based JWT Authentication:** `CUSTOMER`, `RESTAURANT`, `RIDER`, and `ADMIN` roles with `bcrypt` password hashing and unified JSON error responses.
+- **Order State Machine & Idempotency:** Enforces `PENDING_PAYMENT -> PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED` (plus role-scoped cancellation rules) and deduplicates `POST /api/orders` via `Idempotency-Key`.
+- **Signed Payment Webhooks:** Verifies `X-Signature: t=<unix>,v1=<hex HMAC-SHA256>` over raw request bytes with replay-window protection and idempotent `provider_event_id` storage.
+- **High-Frequency Rider Location:** Stores 5-second rider GPS pings in Redis GEO (`GEOADD` / `GEOSEARCH`) with automatic 60-second heartbeat expiration and throttled PostgreSQL `last_seen_at` sync.
+- **Concurrency-Safe Dispatch Engine:** Uses a transactional outbox, Redis-backed async worker, 30-second offer timeout with next-rider fallback, consistent `FOR UPDATE` lock ordering, atomic capacity reservation, and partial unique indexes.
+- **Realtime SSE Tracking & ETA:** Streams order status, live rider location, and Haversine-based estimated ETA over `GET /api/orders/{id}/track`.
+- **Data-Grounded AI Support:** Answers delivery questions via `POST /api/support/ask` strictly from real backend tools (`get_order_status`, `get_rider_location`, `calculate_order_eta`, `classify_delay_reason`).
+- **Evaluation Harness Support:** Flag-gated `POST /api/eval/actors` endpoint plus a 200-order / 100-rider load simulator script.
 
 ## Stack
 
 - **API:** Python, FastAPI, Uvicorn
 - **Database:** PostgreSQL, SQLAlchemy 2, Alembic
 - **Cache & Geo:** Redis, Redis GEO, Redis Pub/Sub
-- **Auth:** JWT (`PyJWT`), password hashing (`bcrypt`), role-based access control
+- **Auth:** JWT (`PyJWT`), password hashing (`bcrypt`)
 - **Realtime:** Server-Sent Events (SSE)
 - **Testing:** Pytest, HTTPX
 
@@ -26,7 +37,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-3. Copy the environment template and adjust values as needed:
+3. Copy the environment template:
 
 ```powershell
 Copy-Item .env.example .env
@@ -44,13 +55,19 @@ docker compose up -d
 alembic upgrade head
 ```
 
-6. Run the API server (and embedded dispatch worker when `ENABLE_EMBEDDED_WORKER=true`):
+6. (Optional) Seed demo accounts for manual Swagger testing:
+
+```powershell
+python -m scripts.seed_demo
+```
+
+7. Run the API server:
 
 ```powershell
 uvicorn app.main:app --reload
 ```
 
-Or run the dispatch worker as a separate process:
+Or run the standalone dispatch worker separately when `ENABLE_EMBEDDED_WORKER=false`:
 
 ```powershell
 python -m app.workers.dispatch_worker
@@ -61,19 +78,19 @@ python -m app.workers.dispatch_worker
 
 ## Environment Variables
 
-See `.env.example` for required keys:
+See `.env.example` for all supported variables:
 
 - `APP_NAME` — Service name displayed in OpenAPI metadata.
 - `APP_ENV` — Runtime environment (`development`, `test`, `production`).
 - `DEBUG` — Enables debug mode when `true`.
-- `DATABASE_URL` — PostgreSQL connection string (`postgresql+psycopg://...`).
-- `REDIS_URL` — Redis connection URL (`redis://...`).
+- `DATABASE_URL` — PostgreSQL connection string (`postgresql+psycopg://...` or Neon URL).
+- `REDIS_URL` — Redis connection URL (`redis://...` or `rediss://...` for Upstash).
 - `JWT_SECRET_KEY` — Secret key used to sign and verify JWT access tokens.
 - `JWT_ALGORITHM` — Signing algorithm (`HS256`).
 - `ACCESS_TOKEN_EXPIRE_MINUTES` — Token lifetime in minutes.
-- `PAYMENT_WEBHOOK_SECRET` — Shared secret for verifying `X-Signature` on `POST /api/payments/webhook` (set to `whsec_aiopen_r2_test` for Round 2 evaluation).
-- `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` — Maximum allowed clock skew/replay window in seconds (default `300`).
-- `RIDER_OFFLINE_SECONDS` — Heartbeat TTL after which a silent rider is treated as offline (default `60`).
+- `PAYMENT_WEBHOOK_SECRET` — Secret for verifying `X-Signature` on `POST /api/payments/webhook` (use `whsec_aiopen_r2_test` for Round 2 evaluation).
+- `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` — Maximum allowed timestamp skew in seconds (default `300`).
+- `RIDER_OFFLINE_SECONDS` — Heartbeat TTL after which a silent rider goes offline (default `60`).
 - `RIDER_DB_SYNC_INTERVAL_SECONDS` — Minimum interval between PostgreSQL `last_seen_at` writes per rider (default `30`).
 - `DISPATCH_RADIUS_KM` — Search radius for nearby online riders (default `5.0`).
 - `OFFER_EXPIRY_SECONDS` — Delivery offer timeout in seconds (default `30`).
@@ -81,40 +98,33 @@ See `.env.example` for required keys:
 - `WORKER_POLL_INTERVAL_SECONDS` — Worker loop interval in seconds (default `1.0`).
 - `AVERAGE_RIDER_SPEED_KMH` — Speed used for distance-based ETA estimates (default `25.0`).
 - `SSE_KEEPALIVE_SECONDS` — Interval for SSE `: keepalive` comments (default `15.0`).
+- `ENABLE_EVAL_ENDPOINTS` — Enables `POST /api/eval/actors` when `true` (default `false`).
 
-## API Overview
+## Test Logins (from `python -m scripts.seed_demo`)
 
-### Health & Authentication
+Password for all seeded demo accounts: `DemoPassword123!`
 
-- `GET /health` — Verifies PostgreSQL and Redis readiness.
-- `POST /api/auth/register` — Registers a `CUSTOMER`, `RESTAURANT`, or `RIDER` account.
-- `POST /api/auth/login` — Verifies credentials and issues a Bearer JWT.
-- `GET /api/auth/me` — Returns the authenticated user's profile.
+| Role | Email | Notes |
+| :--- | :--- | :--- |
+| `CUSTOMER` | `customer@tomato.local` | Can place orders, track, and ask support |
+| `RESTAURANT` | `restaurant@tomato.local` | Owns seeded `Tomato Spice Kitchen` |
+| `RIDER` | `rider@tomato.local` | Seeded online rider (capacity `2`) |
+| `ADMIN` | `admin@tomato.local` | Administrative access across endpoints |
 
-### Restaurants, Orders & Payments
+## API Contract
 
-- `POST /api/restaurants` — Registers a restaurant profile (`RESTAURANT` or `ADMIN`).
-- `GET /api/restaurants` — Lists active restaurants.
-- `POST /api/orders` — Creates an order in `PENDING_PAYMENT` (`CUSTOMER`, supports `Idempotency-Key` header).
-- `GET /api/orders/{id}` — Returns order details after ownership/assignment validation.
-- `POST /api/orders/{id}/status` — Advances or cancels an order; transitioning to `READY` writes an `ORDER_READY` outbox event.
-- `POST /api/payments/webhook` — Verifies `X-Signature: t=<unix>,v1=<hex HMAC-SHA256>` over raw request bytes and transitions paid orders to `PLACED` idempotently.
+- `GET /health` — PostgreSQL and Redis readiness probe.
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
+- `POST /api/restaurants`, `GET /api/restaurants`
+- `POST /api/orders` (supports `Idempotency-Key` header), `GET /api/orders/{id}`, `POST /api/orders/{id}/status`
+- `POST /api/payments/webhook` (`X-Signature: t=<unix>,v1=<hex>`)
+- `POST /api/riders`, `GET /api/riders/me`, `POST /api/riders/{id}/location`
+- `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, `POST /api/riders/{id}/offers/{offerId}/reject`
+- `GET /api/orders/{id}/track` (SSE stream)
+- `POST /api/support/ask`
+- `POST /api/eval/actors` (requires `ENABLE_EVAL_ENDPOINTS=true`)
 
-### Riders, Location & Dispatch
-
-- `POST /api/riders` — Creates a rider profile for an authenticated `RIDER` user.
-- `GET /api/riders/me` — Returns the authenticated rider's profile.
-- `POST /api/riders/{id}/location` — Ingests GPS coordinates into Redis GEO and refreshes the 60-second online heartbeat.
-- `GET /api/riders/{id}/offers` — Returns active non-expired offers as `{"offers": [{"offer_id", "order_id"}]}`.
-- `POST /api/riders/{id}/offers/{offerId}/accept` — Atomically accepts a pending offer, reserves rider capacity, and assigns the order.
-- `POST /api/riders/{id}/offers/{offerId}/reject` — Declines a pending offer and re-queues the order for another rider.
-
-### Realtime Tracking & AI Support
-
-- `GET /api/orders/{id}/track` — SSE stream emitting initial `snapshot`, live `status_update` / `location_update` frames, and estimated ETA updates (`CUSTOMER` owner or `ADMIN`).
-- `POST /api/support/ask` — Grounded delivery support using `get_order_status`, `get_rider_location`, `calculate_order_eta`, and `classify_delay_reason`.
-
-All error responses follow one envelope:
+All errors follow one envelope:
 
 ```json
 {
@@ -126,29 +136,50 @@ All error responses follow one envelope:
 }
 ```
 
-## Running Tests
+## Running Tests & Simulator
+
+Run the automated test suite:
 
 ```powershell
-pytest
+pytest -v
 ```
+
+Latest test result: **31 passed** (`tests/test_auth.py` 8, `tests/test_dispatch.py` 4, `tests/test_eval.py` 2, `tests/test_health.py` 3, `tests/test_location.py` 3, `tests/test_orders.py` 5, `tests/test_payments.py` 4, `tests/test_tracking_and_support.py` 2) using SQLite + in-memory `FakeRedis` test doubles when `TEST_DATABASE_URL` is unset.
+
+Run the 200-order / 100-rider load simulator against a live server (with `ENABLE_EVAL_ENDPOINTS=true` and Redis/Postgres running):
+
+```powershell
+python -m scripts.simulate_load --base-url http://127.0.0.1:8000 --orders 200 --riders 100
+```
+
+## Deployment (Free Tier Through 31 Jan 2027)
+
+Recommended free-tier stack (avoids Render's 30-day free PostgreSQL expiration):
+
+- **PostgreSQL:** Neon free tier (`1 GB` storage, does not expire after 30 days)
+- **Redis:** Upstash free tier (`250 MB`, `500k` commands/month, TLS `rediss://...`)
+- **App + Embedded Worker:** Render Free Web Service using [`Dockerfile`](file:///c:/Users/B%20Ranjith/OneDrive/Desktop/tomato/Dockerfile) and [`render.yaml`](file:///c:/Users/B%20Ranjith/OneDrive/Desktop/tomato/render.yaml) with `ENABLE_EMBEDDED_WORKER=true`, `ENABLE_EVAL_ENDPOINTS=true`, and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test`.
+
+**Deployment URL:** *Pending live deploy*
 
 ## Feature Status
 
 - **Phase 1 (Complete):** Project foundation, environment configuration, PostgreSQL/Redis connections, Alembic initialization, Docker Compose services, and `/health` endpoint.
-- **Phase 2 (Complete):** `users` table migration, `bcrypt` password hashing, `PyJWT` access tokens, role-based access control (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), consistent error envelope, and auth endpoints.
+- **Phase 2 (Complete):** `users` table migration, `bcrypt` password hashing, `PyJWT` access tokens, role-based access control, consistent error envelope, and auth endpoints.
 - **Phase 3 (Complete):** Restaurants, orders, order items, status history audit log, `Idempotency-Key` deduplication, ownership checks, and enforced order state machine.
 - **Phase 4 (Complete):** Signed payment webhook (`POST /api/payments/webhook`) with constant-time HMAC-SHA256 verification, replay window, unique `provider_event_id` idempotency, amount verification, and `PENDING_PAYMENT -> PLACED` transition.
 - **Phase 5 (Complete):** `riders` table (`0004_create_riders`), Redis GEO ingestion (`POST /api/riders/{id}/location`), 60-second heartbeat TTL offline detection, and throttled PostgreSQL `last_seen_at` sync.
 - **Phase 6 (Complete):** Transactional outbox (`outbox_events`), Redis dispatch queue worker (`app/workers/dispatch_worker.py`), 30-second offer expiry and fallback, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, atomic capacity reservation/release, and concurrency race tests.
-- **Phase 7 (Complete):** Distance/speed ETA estimate (`eta_service`), SSE live tracking (`GET /api/orders/{id}/track`) over Redis Pub/Sub, and data-grounded AI support (`POST /api/support/ask`) with exact backend tool calls.
-- **Phase 8 (Next):** Evaluation endpoint (`POST /api/eval/actors`), load/simulator script, Docker/live deployment verification, and final documentation.
+- **Phase 7 (Complete):** Distance/speed ETA estimate, SSE live tracking (`GET /api/orders/{id}/track`) over Redis Pub/Sub, and data-grounded AI support (`POST /api/support/ask`).
+- **Phase 8 (Complete):** Evaluation seeding (`POST /api/eval/actors`), demo seed & 200-order/100-rider simulator scripts, deployment config (`Dockerfile`, `render.yaml`), and full documentation.
 
 ## AI Usage Log
 
-- **Phase 1:** Scaffolded FastAPI project layout, Pydantic settings, SQLAlchemy/Redis helpers, Docker Compose config, Alembic setup, and initial health tests with AI assistance; verified with `pytest`.
-- **Phase 2:** Implemented `User` model, `bcrypt` + `PyJWT` security module, unified exception handlers, auth routes, `0001_create_users` migration, and auth test suite with AI assistance; verified with `pytest`.
-- **Phase 3:** Implemented restaurant and order models, `0002_create_orders` migration, `Idempotency-Key` persistence, state-machine transition validation, ownership guards, and order tests with AI assistance; verified with `pytest`.
-- **Phase 4:** Implemented `Payment` model, `0003_create_payments` migration, raw-body HMAC-SHA256 webhook verification, replay protection, and payment webhook tests with AI assistance; verified with `pytest`.
+- **Phase 1:** Scaffolded FastAPI layout, Pydantic settings, SQLAlchemy/Redis helpers, Docker Compose config, Alembic setup, and health tests with AI assistance; verified with `pytest`.
+- **Phase 2:** Implemented `User` model, `bcrypt` + `PyJWT` security module, unified exception handlers, auth routes, `0001_create_users` migration, and auth tests with AI assistance; verified with `pytest`.
+- **Phase 3:** Implemented restaurant/order models, `0002_create_orders` migration, `Idempotency-Key` persistence, state-machine validation, ownership guards, and order tests with AI assistance; verified with `pytest`.
+- **Phase 4:** Implemented `Payment` model, `0003_create_payments` migration, raw-body HMAC-SHA256 verification, replay protection, and webhook tests with AI assistance; verified with `pytest`.
 - **Phase 5:** Implemented `Rider` model, `0004_create_riders` migration, Redis GEO + heartbeat TTL location store, throttled DB `last_seen_at` sync, and location tests with AI assistance; verified with `pytest`.
 - **Phase 6:** Implemented `DispatchOffer` and `OutboxEvent` models (`0005_create_dispatch`), outbox publisher, async dispatch worker, atomic offer acceptance with consistent row locking and partial unique indexes, and concurrency race tests with AI assistance; verified with `pytest`.
 - **Phase 7:** Implemented `eta_service`, Redis Pub/Sub SSE tracking (`GET /api/orders/{id}/track`), grounded AI support tools (`POST /api/support/ask`), and tracking/support tests with AI assistance; verified with `pytest`.
+- **Phase 8:** Implemented `POST /api/eval/actors`, demo seed and load simulator scripts, `Dockerfile`/`render.yaml` deployment packaging, and evaluation tests with AI assistance; verified with `pytest`.
