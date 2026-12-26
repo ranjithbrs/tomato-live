@@ -149,7 +149,7 @@ Run the automated test suite:
 pytest -v
 ```
 
-Latest test result: **31 passed** (`tests/test_auth.py` 8, `tests/test_dispatch.py` 4, `tests/test_eval.py` 2, `tests/test_health.py` 3, `tests/test_location.py` 3, `tests/test_orders.py` 5, `tests/test_payments.py` 4, `tests/test_tracking_and_support.py` 2) verified against live PostgreSQL 16 (`TEST_DATABASE_URL`). Live server verification (`uvicorn` + PostgreSQL 16 + Redis 7) confirmed `GET /health` (`200`), `GET /docs` (`200`), and `scripts/simulate_load.py --orders 200 --riders 100` (`158/200 offers accepted, 0 double assignments`).
+Latest test result: **35 passed** (`tests/test_auth.py` 8, `tests/test_bonus_and_home.py` 4, `tests/test_dispatch.py` 4, `tests/test_eval.py` 2, `tests/test_health.py` 3, `tests/test_location.py` 3, `tests/test_orders.py` 5, `tests/test_payments.py` 4, `tests/test_tracking_and_support.py` 2) verified locally (with 31 tests also verified against live PostgreSQL 16 and `scripts/simulate_load.py --orders 200 --riders 100` completing with `158/200 offers accepted, 0 double assignments`). Live production verification against `https://tomato-live-api-h1wn.onrender.com` passed end-to-end across `/health`, `/docs`, `/api/dispatch/surge`, `/api/eval/actors`, idempotent order creation, HMAC-SHA256 payment webhook, async dispatch, rider accept, SSE tracking with ETA, AI support, and delivery completion.
 
 Run the 200-order / 100-rider load simulator against a live server (with `ENABLE_EVAL_ENDPOINTS=true` and Redis/Postgres running):
 
@@ -165,7 +165,7 @@ Recommended free-tier stack (avoids Render's 30-day free PostgreSQL expiration):
 - **Redis:** Upstash free tier (`250 MB`, `500k` commands/month, TLS `rediss://...`)
 - **App + Embedded Worker:** Render Free Web Service using [`Dockerfile`](file:///c:/Users/B%20Ranjith/OneDrive/Desktop/tomato/Dockerfile) and [`render.yaml`](file:///c:/Users/B%20Ranjith/OneDrive/Desktop/tomato/render.yaml) with `ENABLE_EMBEDDED_WORKER=true`, `ENABLE_EVAL_ENDPOINTS=true`, and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test`.
 
-**Deployment URL:** *Pending live deploy*
+**Deployment URL:** https://tomato-live-api-h1wn.onrender.com
 
 ## Feature Status
 
