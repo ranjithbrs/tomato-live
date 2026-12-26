@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,6 +39,23 @@ class Settings(BaseSettings):
     sse_keepalive_seconds: float = 15.0
 
     enable_eval_endpoints: bool = False
+
+    rate_limit_enabled: bool = True
+    rate_limit_auth_per_minute: int = 60
+    rate_limit_api_per_minute: int = 300
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_postgres_driver(cls, value: object) -> object:
+        """Ensure standard postgres:// or postgresql:// URLs use psycopg v3."""
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        if cleaned.startswith("postgres://"):
+            return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+        if cleaned.startswith("postgresql://"):
+            return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+        return cleaned
 
 
 @lru_cache

@@ -2,11 +2,13 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.api.auth import router as auth_router
+from app.api.dispatch import router as dispatch_router
 from app.api.eval import router as eval_router
 from app.api.health import router as health_router
+from app.api.home import router as home_router
 from app.api.orders import router as orders_router
 from app.api.payments import router as payments_router
 from app.api.restaurants import router as restaurants_router
@@ -51,7 +53,18 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+
+    @app.middleware("http")
+    async def attach_rate_limit_headers(request: Request, call_next):
+        response = await call_next(request)
+        headers = getattr(request.state, "rate_limit_headers", None)
+        if headers:
+            response.headers.update(headers)
+        return response
+
+    app.include_router(home_router)
     app.include_router(health_router)
+    app.include_router(dispatch_router)
     app.include_router(auth_router)
     app.include_router(restaurants_router)
     app.include_router(orders_router)

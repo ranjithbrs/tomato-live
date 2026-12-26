@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_roles
+from app.core.rate_limit import rate_limit_dependency
 from app.core.redis import get_redis_client
 from app.models.order import Order, OrderStatus
 from app.models.user import User, UserRole
@@ -31,6 +32,7 @@ router = APIRouter(prefix="/api/orders", tags=["Orders"])
     "",
     status_code=status.HTTP_201_CREATED,
     response_model=OrderResponse,
+    dependencies=[Depends(rate_limit_dependency("orders_create"))],
 )
 def create_order_endpoint(
     payload: OrderCreateRequest,

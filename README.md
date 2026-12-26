@@ -99,6 +99,9 @@ See `.env.example` for all supported variables:
 - `AVERAGE_RIDER_SPEED_KMH` — Speed used for distance-based ETA estimates (default `25.0`).
 - `SSE_KEEPALIVE_SECONDS` — Interval for SSE `: keepalive` comments (default `15.0`).
 - `ENABLE_EVAL_ENDPOINTS` — Enables `POST /api/eval/actors` when `true` (default `false`).
+- `RATE_LIMIT_ENABLED` — Enables Redis fixed-window rate limiting (default `true`).
+- `RATE_LIMIT_AUTH_PER_MINUTE` — Per-IP limit on auth routes per minute (default `60`).
+- `RATE_LIMIT_API_PER_MINUTE` — Per-actor limit on orders/support routes per minute (default `300`).
 
 ## Test Logins (from `python -m scripts.seed_demo`)
 
@@ -113,6 +116,7 @@ Password for all seeded demo accounts: `DemoPassword123!`
 
 ## API Contract
 
+- `GET /` — Minimal status and API overview portal.
 - `GET /health` — PostgreSQL and Redis readiness probe.
 - `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
 - `POST /api/restaurants`, `GET /api/restaurants`
@@ -123,6 +127,7 @@ Password for all seeded demo accounts: `DemoPassword123!`
 - `GET /api/orders/{id}/track` (SSE stream)
 - `POST /api/support/ask`
 - `POST /api/eval/actors` (requires `ENABLE_EVAL_ENDPOINTS=true`)
+- `GET /api/dispatch/surge` — Live dispatch demand ratio and surge multiplier telemetry.
 
 All errors follow one envelope:
 
@@ -172,6 +177,7 @@ Recommended free-tier stack (avoids Render's 30-day free PostgreSQL expiration):
 - **Phase 6 (Complete):** Transactional outbox (`outbox_events`), Redis dispatch queue worker (`app/workers/dispatch_worker.py`), 30-second offer expiry and fallback, `GET /api/riders/{id}/offers`, `POST /api/riders/{id}/offers/{offerId}/accept`, atomic capacity reservation/release, and concurrency race tests.
 - **Phase 7 (Complete):** Distance/speed ETA estimate, SSE live tracking (`GET /api/orders/{id}/track`) over Redis Pub/Sub, and data-grounded AI support (`POST /api/support/ask`).
 - **Phase 8 (Complete):** Evaluation seeding (`POST /api/eval/actors`), demo seed & 200-order/100-rider simulator scripts, deployment config (`Dockerfile`, `render.yaml`), and full documentation.
+- **Bonus Features (Complete):** Redis fixed-window per-actor rate limiting (`429 RATE_LIMITED` with `X-RateLimit-*` headers), live dispatch surge telemetry (`GET /api/dispatch/surge`), and clean developer status portal at `GET /`.
 
 ## AI Usage Log
 
@@ -183,3 +189,4 @@ Recommended free-tier stack (avoids Render's 30-day free PostgreSQL expiration):
 - **Phase 6:** Implemented `DispatchOffer` and `OutboxEvent` models (`0005_create_dispatch`), outbox publisher, async dispatch worker, atomic offer acceptance with consistent row locking and partial unique indexes, and concurrency race tests with AI assistance; verified with `pytest`.
 - **Phase 7:** Implemented `eta_service`, Redis Pub/Sub SSE tracking (`GET /api/orders/{id}/track`), grounded AI support tools (`POST /api/support/ask`), and tracking/support tests with AI assistance; verified with `pytest`.
 - **Phase 8:** Implemented `POST /api/eval/actors`, demo seed and load simulator scripts, `Dockerfile`/`render.yaml` deployment packaging, and evaluation tests with AI assistance; verified with `pytest`.
+- **Bonus & Hardening:** Added `postgres://`/`postgresql://` driver normalization, Redis per-actor rate limiting, surge demand telemetry, and clean `GET /` status portal with AI assistance; verified with `pytest`.

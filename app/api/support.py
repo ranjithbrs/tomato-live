@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import require_roles
+from app.core.rate_limit import rate_limit_dependency
 from app.core.redis import get_redis_client
 from app.models.user import User, UserRole
 from app.schemas.support import SupportAskRequest, SupportAskResponse
@@ -12,7 +13,11 @@ from app.services.support_service import answer_support_question
 router = APIRouter(prefix="/api/support", tags=["AI Support"])
 
 
-@router.post("/ask", response_model=SupportAskResponse)
+@router.post(
+    "/ask",
+    response_model=SupportAskResponse,
+    dependencies=[Depends(rate_limit_dependency("support_ask"))],
+)
 def ask_support_endpoint(
     payload: SupportAskRequest,
     current_user: User = Depends(require_roles(UserRole.CUSTOMER, UserRole.ADMIN)),
