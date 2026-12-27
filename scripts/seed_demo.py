@@ -21,10 +21,10 @@ def seed_demo_data() -> None:
     try:
         pw_hash = hash_password(DEMO_PASSWORD)
         specs = [
-            ("customer@tomato.local", "Demo Customer", UserRole.CUSTOMER),
-            ("restaurant@tomato.local", "Demo Kitchen Owner", UserRole.RESTAURANT),
-            ("rider@tomato.local", "Demo Rider", UserRole.RIDER),
-            ("admin@tomato.local", "Demo Admin", UserRole.ADMIN),
+            ("customer@example.com", "Demo Customer", UserRole.CUSTOMER),
+            ("restaurant@example.com", "Demo Kitchen Owner", UserRole.RESTAURANT),
+            ("rider@example.com", "Demo Rider", UserRole.RIDER),
+            ("admin@example.com", "Demo Admin", UserRole.ADMIN),
         ]
 
         users: dict[str, User] = {}

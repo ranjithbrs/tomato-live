@@ -80,6 +80,7 @@ def test_home_page_renders_status_portal(
             assert "text/html" in res.headers["content-type"]
             assert "Tomato Live API" in res.text
             assert "/docs" in res.text
+            assert client.head("/").status_code == 200
     finally:
         get_settings.cache_clear()
 

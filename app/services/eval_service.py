@@ -47,7 +47,7 @@ def create_eval_actors(
     for idx in range(payload.customers):
         customer_users.append(
             User(
-                email=f"eval_cust_{batch_tag}_{idx}@tomato.local",
+                email=f"eval_cust_{batch_tag}_{idx}@example.com",
                 full_name=f"Eval Customer {idx + 1}",
                 password_hash=synthetic_hash,
                 role=UserRole.CUSTOMER,
@@ -58,7 +58,7 @@ def create_eval_actors(
     for idx in range(payload.restaurants):
         restaurant_users.append(
             User(
-                email=f"eval_rest_{batch_tag}_{idx}@tomato.local",
+                email=f"eval_rest_{batch_tag}_{idx}@example.com",
                 full_name=f"Eval Restaurant {idx + 1}",
                 password_hash=synthetic_hash,
                 role=UserRole.RESTAURANT,
@@ -69,7 +69,7 @@ def create_eval_actors(
     for idx in range(payload.riders):
         rider_users.append(
             User(
-                email=f"eval_rider_{batch_tag}_{idx}@tomato.local",
+                email=f"eval_rider_{batch_tag}_{idx}@example.com",
                 full_name=f"Eval Rider {idx + 1}",
                 password_hash=synthetic_hash,
                 role=UserRole.RIDER,

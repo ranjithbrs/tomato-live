@@ -69,7 +69,7 @@ def attempt_dispatch_for_order(
         lat=order.restaurant.lat,
         lng=order.restaurant.lng,
         radius_km=settings.dispatch_radius_km,
-        count=200,
+        count=500,
     )
     if not nearby_candidates:
         return None

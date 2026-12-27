@@ -42,7 +42,7 @@ class Settings(BaseSettings):
 
     rate_limit_enabled: bool = True
     rate_limit_auth_per_minute: int = 60
-    rate_limit_api_per_minute: int = 300
+    rate_limit_api_per_minute: int = 600
 
     @field_validator("database_url", mode="before")
     @classmethod

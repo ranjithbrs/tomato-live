@@ -250,7 +250,7 @@ _HOME_HTML = """<!DOCTYPE html>
 """
 
 
-@router.get("/", response_class=HTMLResponse)
+@router.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def service_home() -> str:
     """Render a clean service status and API overview page at the root URL."""
     return _HOME_HTML

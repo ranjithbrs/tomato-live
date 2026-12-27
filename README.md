@@ -101,18 +101,18 @@ See `.env.example` for all supported variables:
 - `ENABLE_EVAL_ENDPOINTS` — Enables `POST /api/eval/actors` when `true` (default `false`).
 - `RATE_LIMIT_ENABLED` — Enables Redis fixed-window rate limiting (default `true`).
 - `RATE_LIMIT_AUTH_PER_MINUTE` — Per-IP limit on auth routes per minute (default `60`).
-- `RATE_LIMIT_API_PER_MINUTE` — Per-actor limit on orders/support routes per minute (default `300`).
+- `RATE_LIMIT_API_PER_MINUTE` — Per-actor limit on orders/support routes per minute (default `600`).
 
-## Test Logins (from `python -m scripts.seed_demo`)
+## Test Logins (seeded for live & local testing)
 
-Password for all seeded demo accounts: `DemoPassword123!`
+Password for all demo accounts: `DemoPassword123!`
 
 | Role | Email | Notes |
 | :--- | :--- | :--- |
-| `CUSTOMER` | `customer@tomato.local` | Can place orders, track, and ask support |
-| `RESTAURANT` | `restaurant@tomato.local` | Owns seeded `Tomato Spice Kitchen` |
-| `RIDER` | `rider@tomato.local` | Seeded online rider (capacity `2`) |
-| `ADMIN` | `admin@tomato.local` | Administrative access across endpoints |
+| `CUSTOMER` | `customer@example.com` | Can place orders, track, and ask support |
+| `RESTAURANT` | `restaurant@example.com` | Owns seeded `Tomato Spice Kitchen` |
+| `RIDER` | `rider@example.com` | Seeded online rider (capacity `2`) |
+| `ADMIN` | `admin@example.com` | Created via `python -m scripts.seed_demo` (local/DB seed) |
 
 ## API Contract
 
